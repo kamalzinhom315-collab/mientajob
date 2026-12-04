@@ -21,9 +21,9 @@
   &quot;icons&quot;:[{&quot;src&quot;:&quot;data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23080810'/><text y='.9em' font-size='80' x='10'>🏭</text></svg>&quot;,&quot;sizes&quot;:&quot;any&quot;,&quot;type&quot;:&quot;image/svg+xml&quot;}]
 }">
 <title>Mienta Inventory</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap" media="print" onload="this.media='all'">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap');
 :root{--bg:#faf7f0;--s:#ffffff;--s2:#f5f0e3;--s3:#ece4d2;--b:#ece4d2;--b2:#e0d6bf;--b3:#cfc3a6;--acc:#e8b923;--acc-d:rgba(232,185,35,0.16);--acc-b:rgba(200,150,10,0.45);--accx:#8a6500;--red:#d92d20;--red-d:rgba(217,45,32,0.09);--red-b:rgba(217,45,32,0.3);--grn:#067647;--grn-d:rgba(6,118,71,0.09);--grn-b:rgba(6,118,71,0.3);--org:#c2650a;--org-d:rgba(194,101,10,0.1);--org-b:rgba(194,101,10,0.3);--txt:#1f1b14;--txt2:#6b6252;--muted:#8a8171;--r:16px;--r2:12px}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 body{font-family:'Cairo',sans-serif;background:var(--bg);color:var(--txt);min-height:100vh;max-width:500px;margin:0 auto;padding-bottom:90px}
@@ -869,11 +869,11 @@ async function dailyCloudBackup(data){
   try{
     const today=ymd(new Date());
     if(localStorage.getItem('last_cloud_backup')===today)return;
-    const res=await fetch(SB_URL+'/rest/v1/inventory_data',{method:'POST',headers:Object.assign({},SB_HDR,{'Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify({id:'backup_'+today,data:data,updated_at:new Date().toISOString()})});
+    const res=await fetchT(SB_URL+'/rest/v1/inventory_data',{method:'POST',headers:Object.assign({},SB_HDR,{'Prefer':'resolution=merge-duplicates,return=minimal'}),body:JSON.stringify({id:'backup_'+today,data:data,updated_at:new Date().toISOString()})});
     if(!res.ok)return;
     localStorage.setItem('last_cloud_backup',today);
     const cut=ymd(new Date(Date.now()-14*86400000));
-    await fetch(SB_URL+'/rest/v1/inventory_data?and=(id.like.backup_2*,id.lt.backup_'+cut+')',{method:'DELETE',headers:SB_HDR});
+    await fetchT(SB_URL+'/rest/v1/inventory_data?and=(id.like.backup_2*,id.lt.backup_'+cut+')',{method:'DELETE',headers:SB_HDR});
   }catch(e){}
 }
 
@@ -885,7 +885,7 @@ async function syncToCloud(){
   syncBusy=true;
   showSyncStatus('syncing');
   try{
-    const g=await fetch(SB_URL+'/rest/v1/inventory_data?id=eq.main&select=data',{headers:SB_HDR});
+    const g=await fetchT(SB_URL+'/rest/v1/inventory_data?id=eq.main&select=data',{headers:SB_HDR});
     if(!g.ok)throw new Error('get');
     const rows=await g.json();
     const exists=rows&&rows.length&&rows[0].data;
@@ -898,9 +898,9 @@ async function syncToCloud(){
     const body=JSON.stringify({data:merged,updated_at:new Date().toISOString()});
     let res;
     if(exists){
-      res=await fetch(SB_URL+'/rest/v1/inventory_data?id=eq.main',{method:'PATCH',headers:Object.assign({},SB_HDR,{'Prefer':'return=minimal'}),body:body});
+      res=await fetchT(SB_URL+'/rest/v1/inventory_data?id=eq.main',{method:'PATCH',headers:Object.assign({},SB_HDR,{'Prefer':'return=minimal'}),body:body});
     } else {
-      res=await fetch(SB_URL+'/rest/v1/inventory_data',{method:'POST',headers:Object.assign({},SB_HDR,{'Prefer':'return=minimal'}),body:JSON.stringify({id:'main',data:merged,updated_at:new Date().toISOString()})});
+      res=await fetchT(SB_URL+'/rest/v1/inventory_data',{method:'POST',headers:Object.assign({},SB_HDR,{'Prefer':'return=minimal'}),body:JSON.stringify({id:'main',data:merged,updated_at:new Date().toISOString()})});
     }
     showSyncStatus(res.ok?'ok':'error');
     if(res.ok){
@@ -912,10 +912,16 @@ async function syncToCloud(){
   if(syncAgain){syncAgain=false;schedulSync()}
 }
 
+function fetchT(url,opts,ms){
+  ms=ms||8000;
+  if(typeof AbortController==='undefined')return fetch(url,opts);
+  const ac=new AbortController();const t=setTimeout(function(){ac.abort()},ms);
+  return fetch(url,Object.assign({},opts||{},{signal:ac.signal})).then(function(r){clearTimeout(t);return r},function(e){clearTimeout(t);throw e});
+}
 async function loadFromCloud(){
   showSyncStatus('syncing');
   try{
-    const res=await fetch(SB_URL+'/rest/v1/inventory_data?id=eq.main&select=data',{headers:SB_HDR});
+    const res=await fetchT(SB_URL+'/rest/v1/inventory_data?id=eq.main&select=data',{headers:SB_HDR});
     const rows=await res.json();
     if(rows&&rows.length&&rows[0].data){
       const remote=rows[0].data;
@@ -945,7 +951,7 @@ async function verifyCloudConnection(){
   if(!box)return;
   box.innerHTML='<span style="color:var(--muted)">🔄 جاري الفحص...</span>';
   try{
-    const res=await fetch(SB_URL+'/rest/v1/inventory_data?id=eq.main&select=data,updated_at',{headers:SB_HDR});
+    const res=await fetchT(SB_URL+'/rest/v1/inventory_data?id=eq.main&select=data,updated_at',{headers:SB_HDR});
     if(!res.ok){
       box.innerHTML='<span style="color:var(--red)">⚠️ فشل الاتصال بالسحابة — تحقق من الإنترنت</span>';
       return;
@@ -1904,8 +1910,17 @@ function initExportPage(){
 }
 
 // MONTHLY EXCEL EXPORT
+function loadXlsx(cb){
+  if(typeof XLSX!=='undefined'){cb();return}
+  toast('⏳ جاري تحميل مكتبة Excel...');
+  const sc=document.createElement('script');
+  sc.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  sc.onload=function(){cb()};
+  sc.onerror=function(){toast('⚠️ محتاج إنترنت لتحميل مكتبة Excel أول مرة')};
+  document.head.appendChild(sc);
+}
 function exportMonthlyExcel(){
-  if(typeof XLSX==='undefined'){toast('⚠️ جاري تحميل مكتبة Excel...');return}
+  if(typeof XLSX==='undefined'){loadXlsx(exportMonthlyExcel);return}
   const month=parseInt(document.getElementById('exportMonth').value);
   const year=parseInt(document.getElementById('exportYear').value);
   const mk=`${year}-${String(month).padStart(2,'0')}`;
@@ -1973,7 +1988,7 @@ function exportMonthlyExcel(){
 
 // FULL EXCEL EXPORT
 function exportFullExcel(){
-  if(typeof XLSX==='undefined'){toast('⚠️ جاري تحميل مكتبة Excel...');return}
+  if(typeof XLSX==='undefined'){loadXlsx(exportFullExcel);return}
   const wb=XLSX.utils.book_new();
 
   // All sales
@@ -2893,9 +2908,7 @@ function linkObour(){
   if(n){localStorage.setItem('ms',JSON.stringify(sales));schedulSync()}
 }
 
-window.onload=async()=>{
-  // Load from cloud first, then init
-  await loadFromCloud();
+function initApp(){
   seedNov23();
   zeroStockNov24();
   if(purgeDropped())schedulSync();
@@ -2904,7 +2917,21 @@ window.onload=async()=>{
   linkObour();
   renderCats();renderProds();renderDashboard();
   updateSellerFilterNames();updateSellerBtnLabels();
-};
+}
+(async function boot(){
+  const returning=!!localStorage.getItem('mflags');
+  if(returning){
+    // جهاز معروف: افتح فوراً من البيانات المحفوظة، والسحابة تتزامن في الخلفية
+    initApp();
+    const ok=await loadFromCloud();
+    if(ok){products=buildProds();linkObour();renderCats();renderProds();renderDashboard();
+      try{const on=document.querySelector('.pg.on');if(on&&on.id==='page-stats')renderStats();if(on&&on.id==='page-sales')renderSales()}catch(e){}}
+  }else{
+    // أول تشغيل: لازم السحابة الأول
+    await loadFromCloud();
+    initApp();
+  }
+})();
 </script>
 </body>
 </html>
