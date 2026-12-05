@@ -544,17 +544,24 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
   <div class="mc">
     <div class="mhandle"></div>
     <div style="font-size:16px;font-weight:900;margin-bottom:16px">↩️ تسجيل مرتجع</div>
-    <div class="field"><label>المنتج</label><select class="fi" id="retProd"></select></div>
-    <div class="field"><label>الكمية</label><input class="fi" type="number" id="retQty" value="1" min="1" inputmode="numeric"></div>
-    <div class="field"><label>سبب المرتجع</label>
-      <select class="fi" id="retReason" onchange="document.getElementById('retOtherWrap').style.display=this.value=='أخرى'?'block':'none'">
-        <option value="">— اختار —</option>
-        <option>عيب في المنتج</option><option>المنتج لا يعمل</option><option>تلف في الشحن</option>
-        <option>خطأ في الطلب</option><option>العميل غير راضي</option><option>منتج مختلف عن الوصف</option><option>أخرى</option>
+    <div class="field"><label>المنتج</label>
+      <input class="fi" type="search" id="retSearch" placeholder="🔍 اكتب الموديل أو الكود..." oninput="filterRetProds()" style="margin-bottom:8px">
+      <select class="fi" id="retProd" onchange="retRefresh()"></select>
+    </div>
+    <div class="field"><label>الكمية</label><input class="fi" type="number" id="retQty" value="1" min="1" inputmode="numeric" oninput="retRefresh()"></div>
+    <div class="field"><label>نوع المرتجع</label>
+      <select class="fi" id="retType" onchange="retRefresh()">
+        <option value="refund">العميل رجّع المنتج (استرجاع)</option>
+        <option value="swap">العميل بدّل بنفس المنتج (استبدال)</option>
       </select>
     </div>
-    <div id="retOtherWrap" style="display:none" class="field"><label>وضّح السبب</label><input class="fi" type="text" id="retOther" placeholder="اكتب السبب..."></div>
-    <div class="field"><label>التاريخ</label><input class="fi" type="date" id="retDate"></div>
+    <div id="retRefundBox" class="field" style="background:var(--s2);border-radius:var(--r2);padding:12px">
+      <label>المبلغ اللي هيتخصم من إجمالي الشهر (ج)</label>
+      <input class="fi" type="number" id="retAmount" inputmode="numeric" placeholder="0">
+      <div id="retWho" style="font-size:12px;font-weight:700;color:var(--txt2);margin-top:8px"></div>
+    </div>
+    <div id="retSwapNote" style="display:none;font-size:12px;color:var(--txt2);margin-bottom:12px">الاستبدال مش بيغيّر المخزون ولا المبيعات.</div>
+    <div class="field"><label>التاريخ</label><input class="fi" type="date" id="retDate" onchange="retRefresh()"></div>
     <div class="field"><label>ملاحظات</label><textarea class="fi" id="retNote" placeholder="تفاصيل..."></textarea></div>
     <div class="btn-row"><button class="btn btn-s" onclick="closeOv('returnModal')">إلغاء</button><button class="btn btn-o" onclick="saveReturn()">✓ تسجيل</button></div>
   </div>
@@ -1500,27 +1507,90 @@ function renderSales(){
 }
 
 // RETURNS
-function openReturnModal(){fillSelects();document.getElementById('retQty').value=1;document.getElementById('retDate').value=ymd(new Date());document.getElementById('retReason').value='';document.getElementById('retNote').value='';document.getElementById('retOtherWrap').style.display='none';document.getElementById('returnModal').classList.add('on')}
+function retPlan(code,qty,date){
+  // الشخص المسؤول: أكتر بايع للمنتج بالقطع (في شهر المرتجع)، ولو اتساووا يبقى الأعلى إيراد
+  const mk=(date||ymd(new Date())).slice(0,7);
+  const all=getSales().filter(function(x){return x.code===code&&x.qty>0});
+  let pool=all.filter(function(x){return x.date&&x.date.slice(0,7)===mk});
+  if(!pool.length)pool=all;
+  const by={};
+  pool.forEach(function(x){const k=x.sellerName||'غير محدد';const a=by[k]||(by[k]={name:k,seller:x.seller,q:0,r:0});a.q+=x.qty;a.r+=(x.total||0)});
+  const arr=Object.keys(by).map(function(k){return by[k]}).sort(function(a,b){return b.q-a.q||b.r-a.r});
+  const q=pool.reduce(function(s,x){return s+x.qty},0),r=pool.reduce(function(s,x){return s+(x.total||0)},0);
+  const unit=q>0&&r>0?Math.round(r/q):0;
+  return {who:arr[0]||null,unit:unit,amount:unit*qty};
+}
+function filterRetProds(){
+  const q=(document.getElementById('retSearch').value||'').trim().toLowerCase();
+  const list=products.filter(function(p){return !q||p.desc.toLowerCase().indexOf(q)>=0||String(p.code).indexOf(q)>=0});
+  const sel=document.getElementById('retProd');
+  sel.innerHTML=(list.length?'':'<option value="">مفيش نتيجة</option>')+list.map(function(p){return '<option value="'+p.code+'">'+(p.desc.length>45?p.desc.slice(0,45)+'...':p.desc)+' — '+p.qty+' قطعة</option>'}).join('');
+  if(list.length&&q)sel.value=list[0].code;
+  retRefresh();
+}
+function retRefresh(){
+  const type=document.getElementById('retType').value;
+  document.getElementById('retRefundBox').style.display=type==='refund'?'block':'none';
+  document.getElementById('retSwapNote').style.display=type==='swap'?'block':'none';
+  if(type!=='refund')return;
+  const code=parseInt(document.getElementById('retProd').value);
+  const qty=parseInt(document.getElementById('retQty').value)||1;
+  const date=document.getElementById('retDate').value||ymd(new Date());
+  if(!code){document.getElementById('retWho').textContent='';return}
+  const pl=retPlan(code,qty,date);
+  document.getElementById('retAmount').value=pl.amount||'';
+  document.getElementById('retWho').textContent=pl.who?'هيتخصم من: '+pl.who.name+' (باع '+pl.who.q+' قطعة من الموديل ده)':'مفيش بيع مسجل للموديل ده، هيتخصم من الإجمالي من غير بائع';
+}
+function openReturnModal(){
+  fillSelects();
+  document.getElementById('retSearch').value='';
+  document.getElementById('retQty').value=1;
+  document.getElementById('retDate').value=ymd(new Date());
+  document.getElementById('retType').value='refund';
+  document.getElementById('retNote').value='';
+  document.getElementById('retAmount').value='';document.getElementById('retWho').textContent='';
+  retRefresh();
+  document.getElementById('returnModal').classList.add('on');
+}
 function saveReturn(){
   const code=parseInt(document.getElementById('retProd').value);
   const qty=parseInt(document.getElementById('retQty').value)||0;
   const date=document.getElementById('retDate').value;
-  const rs=document.getElementById('retReason').value;
-  const reason=rs==='أخرى'?document.getElementById('retOther').value.trim():rs;
+  const type=document.getElementById('retType').value;
   const note=document.getElementById('retNote').value.trim();
-  if(!code){toast('⚠️ اختار المنتج');return}if(qty<1){toast('⚠️ الكمية لازم 1 على الأقل');return}if(!reason){toast('⚠️ اختار سبب المرتجع');return}if(!date){toast('⚠️ اختار التاريخ');return}
-  const p=products.find(x=>x.code===code);if(p){p.qty+=qty;saveQty()}
-  logEv('↩️ مرتجع',qty+' × '+(p?p.desc:code)+' - '+reason);
-  const rets=getRets();rets.push({id:Date.now(),code,desc:p?p.desc:'—',qty,date,reason,note,cat:(p&&p.cat)||'—',icon:(p&&p.icon)||'📦'});setRets(rets);
-  closeOv('returnModal');renderProds();renderRets();toast(`✅ تم تسجيل مرتجع ${qty} قطعة وإضافتها للمخزون`);
+  if(!code){toast('⚠️ اختار المنتج');return}if(qty<1){toast('⚠️ الكمية لازم 1 على الأقل');return}if(!date){toast('⚠️ اختار التاريخ');return}
+  const p=products.find(x=>x.code===code);
+  const id=Date.now();
+  const rec={id:id,code:code,desc:p?p.desc:'—',qty:qty,date:date,type:type,note:note,cat:(p&&p.cat)||'—',icon:(p&&p.icon)||'📦'};
+  if(type==='swap'){
+    rec.reason='استبدال بنفس المنتج';
+    logEv('🔄 استبدال',qty+' × '+rec.desc);
+    const rets=getRets();rets.push(rec);setRets(rets);
+    closeOv('returnModal');renderRets();toast('✅ تم تسجيل الاستبدال');return;
+  }
+  const amount=parseInt(document.getElementById('retAmount').value)||0;
+  const pl=retPlan(code,qty,date);
+  rec.reason='استرجاع المنتج';rec.amount=amount;rec.sellerName=pl.who?pl.who.name:'';
+  if(p){p.qty+=qty;saveQty()}
+  if(amount>0){
+    const sales=getSales();
+    const unit=Math.round(amount/qty);
+    sales.push({id:id+1,code:code,desc:rec.desc,qty:-qty,price:unit,total:-amount,date:date,note:'مرتجع',cat:rec.cat,icon:rec.icon,seller:pl.who?pl.who.seller:undefined,sellerName:pl.who?pl.who.name:'',noStock:true,retId:id});
+    setSales(sales);rec.saleId=id+1;
+  }
+  logEv('↩️ مرتجع',qty+' × '+rec.desc+' - خصم '+amount+(rec.sellerName?' من '+rec.sellerName:''));
+  const rets=getRets();rets.push(rec);setRets(rets);
+  closeOv('returnModal');renderProds();renderRets();renderDashboard();
+  toast('✅ مرتجع '+qty+' قطعة رجعت للمخزون'+(amount>0?' وخُصم '+amount.toLocaleString('ar-EG')+' ج':''));
 }
 function deleteReturn(id){
   const rets=getRets();const r=rets.find(x=>x.id===parseInt(id));if(!r)return;
   logEv('🗑️ حذف مرتجع',r.qty+' × '+r.desc);
-  const p=products.find(x=>x.code===r.code);if(p){p.qty=Math.max(0,p.qty-r.qty);saveQty()}
-  setRets(rets.filter(x=>x.id!==parseInt(id)));renderProds();renderRets();
+  if(r.type!=='swap'){const p=products.find(x=>x.code===r.code);if(p){p.qty=Math.max(0,p.qty-r.qty);saveQty()}}
+  if(r.saleId)setSales(getSales().filter(function(x){return x.id!==r.saleId}));
+  setRets(rets.filter(x=>x.id!==parseInt(id)));renderProds();renderRets();renderDashboard();
   if(document.getElementById('page-stats').classList.contains('on'))renderStats();
-  toast(`🗑️ تم الحذف وطُرحت ${r.qty} قطعة من المخزون`);
+  toast(r.type==='swap'?'🗑️ تم حذف الاستبدال':'🗑️ تم الحذف'+(r.saleId?' ورجع الخصم':'')+' وطُرحت '+r.qty+' قطعة من المخزون');
 }
 function renderRets(){
   const rets=getRets();const el=document.getElementById('returnsList');
@@ -1534,7 +1604,7 @@ function renderRets(){
     const acc=document.createElement('div');acc.className='acc open anim';
     acc.innerHTML=`<div class="acc-h" onclick="this.closest('.acc').classList.toggle('open')"><div><div class="acc-title">${ds}</div><div class="acc-meta">${items.length} مرتجع · ${dt} قطعة</div></div><div class="acc-arrow">▼</div></div><div class="acc-body"></div>`;
     el.appendChild(acc);const body=acc.querySelector('.acc-body');
-    items.forEach(r=>{const row=document.createElement('div');row.className='tx';row.innerHTML=`<div class="tx-ic">${r.icon}</div><div class="tx-inf"><div class="tx-nm">${r.desc}</div><div class="tx-sb" style="color:var(--org)">📋 ${r.reason}${r.note?' · '+r.note:''}</div></div><div class="tx-q" style="color:var(--org)">+${r.qty}</div><button class="tx-del" onclick="deleteReturn(${r.id})">🗑️</button>`;body.appendChild(row)});
+    items.forEach(r=>{const row=document.createElement('div');row.className='tx';row.innerHTML=`<div class="tx-ic">${r.icon}</div><div class="tx-inf"><div class="tx-nm">${r.desc}</div><div class="tx-sb" style="color:var(--org)">${r.type==='swap'?'🔄':'📋'} ${r.reason}${r.amount?' · خُصم '+r.amount.toLocaleString('ar-EG')+' ج':''}${r.sellerName?' من '+r.sellerName:''}${r.note?' · '+r.note:''}</div></div><div class="tx-q" style="color:var(--org)">${r.type==='swap'?'🔄':'+'}${r.qty}</div><button class="tx-del" onclick="deleteReturn(${r.id})">🗑️</button>`;body.appendChild(row)});
   });
 }
 
@@ -1688,7 +1758,7 @@ function renderStale(){
   tabs.innerHTML='';
   [30,60,90].forEach(function(d){const b=document.createElement('button');b.className='cat'+(d===staleDays?' on':'');b.textContent=d+' يوم';b.onclick=function(){staleDays=d;renderStale()};tabs.appendChild(b)});
   const last={};
-  getSales().forEach(function(x){const t=new Date(x.date).getTime();if(!isNaN(t)&&(!last[x.code]||t>last[x.code]))last[x.code]=t});
+  getSales().forEach(function(x){if(x.qty<=0)return;const t=new Date(x.date).getTime();if(!isNaN(t)&&(!last[x.code]||t>last[x.code]))last[x.code]=t});
   const now=Date.now();
   const items=products.filter(function(p){return p.qty>0}).map(function(p){const t=last[p.code];return {p:p,days:t?Math.floor((now-t)/86400000):null}})
     .filter(function(x){return x.days===null||x.days>=staleDays})
