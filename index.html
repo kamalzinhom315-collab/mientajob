@@ -328,6 +328,7 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
     <div><div style="font-size:18px;font-weight:900">↩️ المرتجعات</div><div style="font-size:12px;color:var(--txt2);margin-top:2px">إجمالي: <span id="totalReturnsCount" style="color:var(--org);font-weight:900">0</span> قطعة</div></div>
     <button class="btn btn-o" style="width:auto;padding:10px 16px;font-size:13px" onclick="openReturnModal()">+ تسجيل مرتجع</button>
   </div>
+  <button class="btn btn-s" style="width:100%;margin-bottom:14px;font-size:13px" onclick="openRetExport()">📤 تقرير المرتجعات للمدير (صورة / Excel)</button>
   <div id="returnsList"></div>
 </div>
 
@@ -561,9 +562,33 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
       <div id="retWho" style="font-size:12px;font-weight:700;color:var(--txt2);margin-top:8px"></div>
     </div>
     <div id="retSwapNote" style="display:none;font-size:12px;color:var(--txt2);margin-bottom:12px">الاستبدال مش بيغيّر المخزون ولا المبيعات.</div>
+    <div class="field"><label>المشكلة</label><input class="fi" type="text" id="retProblem" placeholder="مثال: مش بيشتغل / كسر في الشحن / العميل غيّر رأيه"></div>
     <div class="field"><label>التاريخ</label><input class="fi" type="date" id="retDate" onchange="retRefresh()"></div>
     <div class="field"><label>ملاحظات</label><textarea class="fi" id="retNote" placeholder="تفاصيل..."></textarea></div>
     <div class="btn-row"><button class="btn btn-s" onclick="closeOv('returnModal')">إلغاء</button><button class="btn btn-o" onclick="saveReturn()">✓ تسجيل</button></div>
+  </div>
+</div>
+
+<!-- RETURNS EXPORT MODAL -->
+<div class="ov" id="retExpModal" onclick="closeOv('retExpModal',event)">
+  <div class="mc">
+    <div class="mhandle"></div>
+    <div style="font-size:16px;font-weight:900;margin-bottom:14px">📤 تقرير المرتجعات للمدير</div>
+    <div class="field"><label>الفترة</label>
+      <select class="fi" id="reRange" onchange="reRangeChange()">
+        <option value="week">آخر 7 أيام</option>
+        <option value="month">الشهر الحالي</option>
+        <option value="prev">الشهر اللي فات</option>
+        <option value="custom">فترة محددة</option>
+      </select>
+    </div>
+    <div id="reCustom" style="display:none;gap:8px" class="field"><input class="fi" type="date" id="reFrom"><input class="fi" type="date" id="reTo"></div>
+    <div id="rePrevWrap" style="display:none">
+      <img id="rePrev" style="width:100%;border-radius:12px;border:1px solid var(--b);margin-bottom:12px" alt="">
+    </div>
+    <div class="btn-row" style="margin-bottom:8px"><button class="btn btn-p" onclick="reBuild()">📷 عمل الصورة</button><button class="btn btn-s" onclick="reExcel()">📊 Excel</button></div>
+    <div class="btn-row" id="reShareRow" style="display:none"><button class="btn btn-o" onclick="reShare()">📤 مشاركة / واتساب</button><button class="btn btn-s" onclick="reSave()">💾 حفظ</button></div>
+    <div style="font-size:11px;color:var(--muted);margin-top:10px;text-align:center">الأعمدة: الايتم · الوصف (الموديل) · المشكلة</div>
   </div>
 </div>
 
@@ -1547,7 +1572,7 @@ function openReturnModal(){
   document.getElementById('retQty').value=1;
   document.getElementById('retDate').value=ymd(new Date());
   document.getElementById('retType').value='refund';
-  document.getElementById('retNote').value='';
+  document.getElementById('retNote').value='';document.getElementById('retProblem').value='';
   document.getElementById('retAmount').value='';document.getElementById('retWho').textContent='';
   retRefresh();
   document.getElementById('returnModal').classList.add('on');
@@ -1558,10 +1583,11 @@ function saveReturn(){
   const date=document.getElementById('retDate').value;
   const type=document.getElementById('retType').value;
   const note=document.getElementById('retNote').value.trim();
+  const problem=document.getElementById('retProblem').value.trim();
   if(!code){toast('⚠️ اختار المنتج');return}if(qty<1){toast('⚠️ الكمية لازم 1 على الأقل');return}if(!date){toast('⚠️ اختار التاريخ');return}
   const p=products.find(x=>x.code===code);
   const id=Date.now();
-  const rec={id:id,code:code,desc:p?p.desc:'—',qty:qty,date:date,type:type,note:note,cat:(p&&p.cat)||'—',icon:(p&&p.icon)||'📦'};
+  const rec={id:id,code:code,desc:p?p.desc:'—',qty:qty,date:date,type:type,problem:problem,note:note,cat:(p&&p.cat)||'—',icon:(p&&p.icon)||'📦'};
   if(type==='swap'){
     rec.reason='استبدال بنفس المنتج';
     logEv('🔄 استبدال',qty+' × '+rec.desc);
@@ -1592,6 +1618,116 @@ function deleteReturn(id){
   if(document.getElementById('page-stats').classList.contains('on'))renderStats();
   toast(r.type==='swap'?'🗑️ تم حذف الاستبدال':'🗑️ تم الحذف'+(r.saleId?' ورجع الخصم':'')+' وطُرحت '+r.qty+' قطعة من المخزون');
 }
+
+// ===== تقرير المرتجعات (صورة / Excel) =====
+let reBlob=null,reRows=[],reLabel='';
+function openRetExport(){
+  const t=ymd(new Date());document.getElementById('reFrom').value=t;document.getElementById('reTo').value=t;
+  document.getElementById('reRange').value='week';reRangeChange();
+  document.getElementById('rePrevWrap').style.display='none';document.getElementById('reShareRow').style.display='none';
+  document.getElementById('retExpModal').classList.add('on');
+}
+function reRangeChange(){document.getElementById('reCustom').style.display=document.getElementById('reRange').value==='custom'?'flex':'none'}
+function reRange(){
+  const k=document.getElementById('reRange').value,now=new Date();let a,b;
+  if(k==='week'){b=ymd(now);a=ymd(new Date(now.getTime()-6*86400000))}
+  else if(k==='month'){a=ymd(new Date(now.getFullYear(),now.getMonth(),1));b=ymd(new Date(now.getFullYear(),now.getMonth()+1,0))}
+  else if(k==='prev'){a=ymd(new Date(now.getFullYear(),now.getMonth()-1,1));b=ymd(new Date(now.getFullYear(),now.getMonth(),0))}
+  else{a=document.getElementById('reFrom').value;b=document.getElementById('reTo').value}
+  return {a:a,b:b};
+}
+function reCollect(){
+  const r=reRange();
+  const rows=getRets().filter(function(x){return x.date>=r.a&&x.date<=r.b}).sort(function(x,y){return x.date.localeCompare(y.date)||x.id-y.id}).map(function(x){
+    const tag=x.type==='swap'?'[استبدال] ':(x.type==='refund'?'[استرجاع] ':'');
+    return {item:String(x.code),desc:x.desc+(x.qty>1?'  ×'+x.qty:''),problem:tag+(x.problem||x.note||x.reason||'—'),date:x.date};
+  });
+  const L=function(d){return '\u202A'+d+'\u202C'};
+  reLabel=r.a===r.b?L(r.a):'من '+L(r.a)+' إلى '+L(r.b);
+  return rows;
+}
+function reWrap(ctx,text,maxW){
+  const words=String(text).split(/\s+/),lines=[];let cur='';
+  words.forEach(function(w){
+    const t=cur?cur+' '+w:w;
+    if(ctx.measureText(t).width<=maxW||!cur)cur=t;else{lines.push(cur);cur=w}
+  });
+  if(cur)lines.push(cur);return lines.length?lines:[''];
+}
+async function reBuild(){
+  reRows=reCollect();
+  if(!reRows.length){toast('⚠️ مفيش مرتجعات في الفترة دي');return}
+  try{await document.fonts.load('700 20px Cairo')}catch(e){}
+  const S=2,W=900,pad=28,colW=[130,420,W-pad*2-130-420];
+  const FONT="Cairo,'Segoe UI',Tahoma,Arial,sans-serif";
+  const m=document.createElement('canvas').getContext('2d');m.font='600 19px '+FONT;
+  const rowsL=reRows.map(function(r){
+    const d=reWrap(m,r.desc,colW[1]-24),p=reWrap(m,r.problem,colW[2]-24);
+    return {d:d,p:p,h:Math.max(d.length,p.length,1)*28+22};
+  });
+  const headH=118,thH=46,footH=44;
+  const H=headH+thH+rowsL.reduce(function(s,r){return s+r.h},0)+footH+pad;
+  const cv=document.createElement('canvas');cv.width=W*S;cv.height=H*S;
+  const c=cv.getContext('2d');c.scale(S,S);c.direction='rtl';c.textAlign='right';c.textBaseline='middle';
+  c.fillStyle='#faf7f0';c.fillRect(0,0,W,H);
+  // header
+  c.fillStyle='#1f1b14';c.fillRect(0,0,W,headH-14);
+  c.fillStyle='#e8b923';c.font='900 30px '+FONT;c.fillText('Mienta',W-pad,38);
+  c.fillStyle='#ffffff';c.font='700 22px '+FONT;c.fillText('تقرير المرتجعات',W-pad,76);
+  c.textAlign='left';c.fillStyle='#d9cfb7';c.font='600 17px '+FONT;c.fillText(reLabel,pad,38);
+  c.fillStyle='#f3cf55';c.font='700 17px '+FONT;c.fillText(reRows.length+' مرتجع',pad,76);
+  c.textAlign='right';
+  // table head (RTL: item rightmost)
+  let y=headH;const xr=W-pad;
+  const xs=[xr,xr-colW[0],xr-colW[0]-colW[1]];
+  c.fillStyle='#e8b923';c.fillRect(pad,y,W-pad*2,thH);
+  c.fillStyle='#1f1b14';c.font='900 19px '+FONT;
+  ['الايتم','الوصف (الموديل)','المشكلة'].forEach(function(t,i){c.fillText(t,xs[i]-12,y+thH/2)});
+  y+=thH;
+  reRows.forEach(function(r,i){
+    const L=rowsL[i];
+    c.fillStyle=i%2?'#f5f0e3':'#ffffff';c.fillRect(pad,y,W-pad*2,L.h);
+    c.fillStyle='#1f1b14';c.font='900 19px '+FONT;c.fillText(r.item,xs[0]-12,y+L.h/2);
+    c.font='600 19px '+FONT;
+    L.d.forEach(function(t,k){c.fillText(t,xs[1]-12,y+14+k*28+14)});
+    c.fillStyle='#8a1f11';
+    L.p.forEach(function(t,k){c.fillText(t,xs[2]-12,y+14+k*28+14)});
+    y+=L.h;
+  });
+  // borders
+  c.strokeStyle='#cfc3a6';c.lineWidth=1;c.strokeRect(pad+.5,headH+.5,W-pad*2-1,y-headH-1);
+  [xr-colW[0],xr-colW[0]-colW[1]].forEach(function(x){c.beginPath();c.moveTo(x+.5,headH);c.lineTo(x+.5,y);c.stroke()});
+  c.fillStyle='#8a8171';c.font='600 14px '+FONT;c.textAlign='center';
+  c.fillText('Mienta Inventory · '+ymd(new Date()),W/2,y+footH/2+4);
+  cv.toBlob(function(b){
+    reBlob=b;document.getElementById('rePrev').src=URL.createObjectURL(b);
+    document.getElementById('rePrevWrap').style.display='block';document.getElementById('reShareRow').style.display='flex';
+  },'image/png');
+}
+function reFileName(){return 'Mienta_returns_'+reLabel.replace(/[^0-9]+/g,'-').replace(/^-|-$/g,'')+'.png'}
+async function reShare(){
+  if(!reBlob)return;
+  const f=new File([reBlob],reFileName(),{type:'image/png'});
+  try{
+    if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'تقرير المرتجعات'});return}
+  }catch(e){if(e&&e.name==='AbortError')return}
+  reSave();
+}
+function reSave(){
+  if(!reBlob)return;
+  const a=document.createElement('a');a.href=URL.createObjectURL(reBlob);a.download=reFileName();document.body.appendChild(a);a.click();a.remove();
+  toast('💾 اتحفظت الصورة. ممكن كمان تضغط ضغطة طويلة على الصورة وتحفظها');
+}
+function reExcel(){
+  const rows=reCollect();
+  if(!rows.length){toast('⚠️ مفيش مرتجعات في الفترة دي');return}
+  if(typeof XLSX==='undefined'){loadXlsx(reExcel);return}
+  const aoa=[['الايتم','الوصف (الموديل)','المشكلة']].concat(rows.map(function(r){return [r.item,r.desc,r.problem]}));
+  const ws=XLSX.utils.aoa_to_sheet(aoa);ws['!cols']=[{wch:12},{wch:50},{wch:40}];ws['!views']=[{rightToLeft:true}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'المرتجعات');
+  XLSX.writeFile(wb,'Mienta_returns_'+reLabel.replace(/[^0-9]+/g,'-').replace(/^-|-$/g,'')+'.xlsx');
+}
+
 function renderRets(){
   const rets=getRets();const el=document.getElementById('returnsList');
   document.getElementById('totalReturnsCount').textContent=rets.reduce((s,x)=>s+x.qty,0);
@@ -1604,7 +1740,7 @@ function renderRets(){
     const acc=document.createElement('div');acc.className='acc open anim';
     acc.innerHTML=`<div class="acc-h" onclick="this.closest('.acc').classList.toggle('open')"><div><div class="acc-title">${ds}</div><div class="acc-meta">${items.length} مرتجع · ${dt} قطعة</div></div><div class="acc-arrow">▼</div></div><div class="acc-body"></div>`;
     el.appendChild(acc);const body=acc.querySelector('.acc-body');
-    items.forEach(r=>{const row=document.createElement('div');row.className='tx';row.innerHTML=`<div class="tx-ic">${r.icon}</div><div class="tx-inf"><div class="tx-nm">${r.desc}</div><div class="tx-sb" style="color:var(--org)">${r.type==='swap'?'🔄':'📋'} ${r.reason}${r.amount?' · خُصم '+r.amount.toLocaleString('ar-EG')+' ج':''}${r.sellerName?' من '+r.sellerName:''}${r.note?' · '+r.note:''}</div></div><div class="tx-q" style="color:var(--org)">${r.type==='swap'?'🔄':'+'}${r.qty}</div><button class="tx-del" onclick="deleteReturn(${r.id})">🗑️</button>`;body.appendChild(row)});
+    items.forEach(r=>{const row=document.createElement('div');row.className='tx';row.innerHTML=`<div class="tx-ic">${r.icon}</div><div class="tx-inf"><div class="tx-nm">${r.desc}</div><div class="tx-sb" style="color:var(--org)">${r.type==='swap'?'🔄':'📋'} ${r.problem?r.problem:r.reason}${r.amount?' · خُصم '+r.amount.toLocaleString('ar-EG')+' ج':''}${r.sellerName?' من '+r.sellerName:''}${r.note?' · '+r.note:''}</div></div><div class="tx-q" style="color:var(--org)">${r.type==='swap'?'🔄':'+'}${r.qty}</div><button class="tx-del" onclick="deleteReturn(${r.id})">🗑️</button>`;body.appendChild(row)});
   });
 }
 
