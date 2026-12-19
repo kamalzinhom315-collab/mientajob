@@ -328,6 +328,7 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
     <div><div style="font-size:18px;font-weight:900">↩️ المرتجعات</div><div style="font-size:12px;color:var(--txt2);margin-top:2px">إجمالي: <span id="totalReturnsCount" style="color:var(--org);font-weight:900">0</span> قطعة</div></div>
     <button class="btn btn-o" style="width:auto;padding:10px 16px;font-size:13px" onclick="openReturnModal()">+ تسجيل مرتجع</button>
   </div>
+  <button class="btn btn-p" style="width:100%;margin-bottom:8px;font-size:13px" onclick="openRetDeliver()">🏢 تسليم المرتجعات للشركة (خصم من المخزون)</button>
   <button class="btn btn-s" style="width:100%;margin-bottom:14px;font-size:13px" onclick="openRetExport()">📤 تقرير المرتجعات للمدير (صورة / Excel)</button>
   <div id="returnsList"></div>
 </div>
@@ -566,6 +567,19 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
     <div class="field"><label>التاريخ</label><input class="fi" type="date" id="retDate" onchange="retRefresh()"></div>
     <div class="field"><label>ملاحظات</label><textarea class="fi" id="retNote" placeholder="تفاصيل..."></textarea></div>
     <div class="btn-row"><button class="btn btn-s" onclick="closeOv('returnModal')">إلغاء</button><button class="btn btn-o" onclick="saveReturn()">✓ تسجيل</button></div>
+  </div>
+</div>
+
+<!-- RETURNS DELIVER MODAL -->
+<div class="ov" id="retDelModal" onclick="closeOv('retDelModal',event)">
+  <div class="mc">
+    <div class="mhandle"></div>
+    <div style="font-size:16px;font-weight:900;margin-bottom:4px">🏢 تسليم المرتجعات للشركة</div>
+    <div style="font-size:12px;color:var(--txt2);margin-bottom:12px">علّم على اللي هتسلّمه، والكميات هتتخصم من المخزون تلقائي.</div>
+    <div id="retDelList" style="max-height:48vh;overflow:auto;margin-bottom:10px"></div>
+    <div id="retDelSum" style="font-size:13px;font-weight:900;margin-bottom:12px;color:var(--org)"></div>
+    <div class="field"><label>تاريخ التسليم</label><input class="fi" type="date" id="retDelDate"></div>
+    <div class="btn-row"><button class="btn btn-s" onclick="closeOv('retDelModal')">إلغاء</button><button class="btn btn-p" onclick="confirmRetDeliver()">✓ تم التسليم</button></div>
   </div>
 </div>
 
@@ -1612,7 +1626,7 @@ function saveReturn(){
 function deleteReturn(id){
   const rets=getRets();const r=rets.find(x=>x.id===parseInt(id));if(!r)return;
   logEv('🗑️ حذف مرتجع',r.qty+' × '+r.desc);
-  if(r.type!=='swap'){const p=products.find(x=>x.code===r.code);if(p){p.qty=Math.max(0,p.qty-r.qty);saveQty()}}
+  if(r.type!=='swap'&&!r.delivered){const p=products.find(x=>x.code===r.code);if(p){p.qty=Math.max(0,p.qty-r.qty);saveQty()}}
   if(r.saleId)setSales(getSales().filter(function(x){return x.id!==r.saleId}));
   setRets(rets.filter(x=>x.id!==parseInt(id)));renderProds();renderRets();renderDashboard();
   if(document.getElementById('page-stats').classList.contains('on'))renderStats();
@@ -1728,6 +1742,47 @@ function reExcel(){
   XLSX.writeFile(wb,'Mienta_returns_'+reLabel.replace(/[^0-9]+/g,'-').replace(/^-|-$/g,'')+'.xlsx');
 }
 
+// ===== تسليم المرتجعات للشركة =====
+function retPending(){return getRets().filter(function(r){return !r.delivered})}
+function openRetDeliver(){
+  const list=retPending();
+  if(!list.length){toast('✅ مفيش مرتجعات مستنية تسليم');return}
+  document.getElementById('retDelDate').value=ymd(new Date());
+  document.getElementById('retDelList').innerHTML=list.sort(function(a,b){return b.date.localeCompare(a.date)}).map(function(r){
+    const sw=r.type==='swap';
+    return '<label style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--b);cursor:pointer"><input type="checkbox" class="rdc" value="'+r.id+'" data-sw="'+(sw?1:0)+'" data-q="'+r.qty+'" checked onchange="retDelSum()" style="width:20px;height:20px;accent-color:var(--acc)"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">'+r.desc+'</div><div style="font-size:11px;color:var(--muted)">'+r.date+' · '+(sw?'🔄 استبدال (من غير خصم)':'📋 استرجاع')+(r.problem?' · '+r.problem:'')+'</div></div><div style="font-size:18px;font-weight:900;color:var(--org)">'+r.qty+'</div></label>';
+  }).join('');
+  retDelSum();
+  document.getElementById('retDelModal').classList.add('on');
+}
+function retDelSum(){
+  let n=0,items=0;
+  document.querySelectorAll('.rdc:checked').forEach(function(c){items++;if(c.dataset.sw!=='1')n+=parseInt(c.dataset.q)});
+  document.getElementById('retDelSum').textContent=items?('هيتخصم '+n+' قطعة من المخزون ('+items+' مرتجع)'):'مفيش حاجة متعلّم عليها';
+}
+function confirmRetDeliver(){
+  const ids=[].map.call(document.querySelectorAll('.rdc:checked'),function(c){return parseInt(c.value)});
+  if(!ids.length){toast('⚠️ علّم على مرتجع واحد على الأقل');return}
+  const date=document.getElementById('retDelDate').value||ymd(new Date());
+  const rets=getRets();let pcs=0;
+  rets.forEach(function(r){
+    if(ids.indexOf(r.id)<0||r.delivered)return;
+    if(r.type!=='swap'){const p=products.find(function(x){return x.code===r.code});if(p){p.qty=Math.max(0,p.qty-r.qty);pcs+=r.qty}}
+    r.delivered=date;
+  });
+  saveQty();setRets(rets);
+  logEv('🏢 تسليم مرتجعات للشركة',ids.length+' مرتجع، خُصم '+pcs+' قطعة من المخزون');
+  closeOv('retDelModal');renderProds();renderRets();
+  toast('✅ اتسلّم '+ids.length+' مرتجع وخُصم '+pcs+' قطعة من المخزون');
+}
+function undoRetDeliver(id){
+  const rets=getRets();const r=rets.find(function(x){return x.id===parseInt(id)});if(!r||!r.delivered)return;
+  if(r.type!=='swap'){const p=products.find(function(x){return x.code===r.code});if(p){p.qty+=r.qty;saveQty()}}
+  delete r.delivered;setRets(rets);
+  logEv('↩️ تراجع عن تسليم مرتجع',r.qty+' × '+r.desc);
+  renderProds();renderRets();toast('↩️ رجع المرتجع لقايمة المستنيين والكمية رجعت للمخزون');
+}
+
 function renderRets(){
   const rets=getRets();const el=document.getElementById('returnsList');
   document.getElementById('totalReturnsCount').textContent=rets.reduce((s,x)=>s+x.qty,0);
@@ -1740,7 +1795,7 @@ function renderRets(){
     const acc=document.createElement('div');acc.className='acc open anim';
     acc.innerHTML=`<div class="acc-h" onclick="this.closest('.acc').classList.toggle('open')"><div><div class="acc-title">${ds}</div><div class="acc-meta">${items.length} مرتجع · ${dt} قطعة</div></div><div class="acc-arrow">▼</div></div><div class="acc-body"></div>`;
     el.appendChild(acc);const body=acc.querySelector('.acc-body');
-    items.forEach(r=>{const row=document.createElement('div');row.className='tx';row.innerHTML=`<div class="tx-ic">${r.icon}</div><div class="tx-inf"><div class="tx-nm">${r.desc}</div><div class="tx-sb" style="color:var(--org)">${r.type==='swap'?'🔄':'📋'} ${r.problem?r.problem:r.reason}${r.amount?' · خُصم '+r.amount.toLocaleString('ar-EG')+' ج':''}${r.sellerName?' من '+r.sellerName:''}${r.note?' · '+r.note:''}</div></div><div class="tx-q" style="color:var(--org)">${r.type==='swap'?'🔄':'+'}${r.qty}</div><button class="tx-del" onclick="deleteReturn(${r.id})">🗑️</button>`;body.appendChild(row)});
+    items.forEach(r=>{const row=document.createElement('div');row.className='tx';row.innerHTML=`<div class="tx-ic">${r.icon}</div><div class="tx-inf"><div class="tx-nm">${r.desc}</div><div class="tx-sb" style="color:var(--org)">${r.type==='swap'?'🔄':'📋'} ${r.problem?r.problem:r.reason}${r.amount?' · خُصم '+r.amount.toLocaleString('ar-EG')+' ج':''}${r.sellerName?' من '+r.sellerName:''}${r.note?' · '+r.note:''}</div>${r.delivered?'<div class="tx-sb" style="color:var(--grn);font-weight:700">🏢 اتسلّم للشركة '+r.delivered+' <span onclick="undoRetDeliver('+r.id+')" style="text-decoration:underline;cursor:pointer;color:var(--txt2);font-weight:600">تراجع</span></div>':''}</div><div class="tx-q" style="color:var(--org)">${r.type==='swap'?'🔄':'+'}${r.qty}</div><button class="tx-del" onclick="deleteReturn(${r.id})">🗑️</button>`;body.appendChild(row)});
   });
 }
 
