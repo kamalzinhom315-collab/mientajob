@@ -1750,14 +1750,14 @@ function openRetDeliver(){
   document.getElementById('retDelDate').value=ymd(new Date());
   document.getElementById('retDelList').innerHTML=list.sort(function(a,b){return b.date.localeCompare(a.date)}).map(function(r){
     const sw=r.type==='swap';
-    return '<label style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--b);cursor:pointer"><input type="checkbox" class="rdc" value="'+r.id+'" data-sw="'+(sw?1:0)+'" data-q="'+r.qty+'" checked onchange="retDelSum()" style="width:20px;height:20px;accent-color:var(--acc)"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">'+r.desc+'</div><div style="font-size:11px;color:var(--muted)">'+r.date+' · '+(sw?'🔄 استبدال (من غير خصم)':'📋 استرجاع')+(r.problem?' · '+r.problem:'')+'</div></div><div style="font-size:18px;font-weight:900;color:var(--org)">'+r.qty+'</div></label>';
+    return '<label style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--b);cursor:pointer"><input type="checkbox" class="rdc" value="'+r.id+'" data-sw="'+(sw?1:0)+'" data-q="'+r.qty+'" checked onchange="retDelSum()" style="width:20px;height:20px;accent-color:var(--acc)"><div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:700">'+r.desc+'</div><div style="font-size:11px;color:var(--muted)">'+r.date+' · '+(sw?'🔄 استبدال':'📋 استرجاع')+(r.problem?' · '+r.problem:'')+'</div></div><div style="font-size:18px;font-weight:900;color:var(--org)">'+r.qty+'</div></label>';
   }).join('');
   retDelSum();
   document.getElementById('retDelModal').classList.add('on');
 }
 function retDelSum(){
   let n=0,items=0;
-  document.querySelectorAll('.rdc:checked').forEach(function(c){items++;if(c.dataset.sw!=='1')n+=parseInt(c.dataset.q)});
+  document.querySelectorAll('.rdc:checked').forEach(function(c){items++;n+=parseInt(c.dataset.q)});
   document.getElementById('retDelSum').textContent=items?('هيتخصم '+n+' قطعة من المخزون ('+items+' مرتجع)'):'مفيش حاجة متعلّم عليها';
 }
 function confirmRetDeliver(){
@@ -1767,7 +1767,7 @@ function confirmRetDeliver(){
   const rets=getRets();let pcs=0;
   rets.forEach(function(r){
     if(ids.indexOf(r.id)<0||r.delivered)return;
-    if(r.type!=='swap'){const p=products.find(function(x){return x.code===r.code});if(p){p.qty=Math.max(0,p.qty-r.qty);pcs+=r.qty}}
+    const p=products.find(function(x){return x.code===r.code});if(p){p.qty=Math.max(0,p.qty-r.qty);pcs+=r.qty}
     r.delivered=date;
   });
   saveQty();setRets(rets);
@@ -1777,7 +1777,7 @@ function confirmRetDeliver(){
 }
 function undoRetDeliver(id){
   const rets=getRets();const r=rets.find(function(x){return x.id===parseInt(id)});if(!r||!r.delivered)return;
-  if(r.type!=='swap'){const p=products.find(function(x){return x.code===r.code});if(p){p.qty+=r.qty;saveQty()}}
+  const p=products.find(function(x){return x.code===r.code});if(p){p.qty+=r.qty;saveQty()}
   delete r.delivered;setRets(rets);
   logEv('↩️ تراجع عن تسليم مرتجع',r.qty+' × '+r.desc);
   renderProds();renderRets();toast('↩️ رجع المرتجع لقايمة المستنيين والكمية رجعت للمخزون');
