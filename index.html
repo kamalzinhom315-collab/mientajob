@@ -577,6 +577,7 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
     <div class="mhandle"></div>
     <div style="font-size:16px;font-weight:900;margin-bottom:4px">📅 إدخال مبيعات شهر كامل</div>
     <div style="font-size:12px;color:var(--txt2);margin-bottom:10px;line-height:1.6">الزق كل سطر: <b>الموديل أو الكود + الكمية + السعر</b> (السعر اختياري). مثال:<br><span style="direction:ltr;display:inline-block;color:var(--accx);font-weight:700">AF47434A 12 2450</span></div>
+    <label class="btn btn-s" style="display:block;text-align:center;margin-bottom:8px;font-size:13px;cursor:pointer">📎 أو ارفع ملف Excel (عمود الموديل، الكمية، السعر)<input type="file" id="mbFile" accept=".xlsx,.xls,.csv" style="display:none" onchange="mbFromFile(this)"></label>
     <textarea class="fi" id="mbText" rows="7" style="direction:ltr;text-align:left;font-size:13px" placeholder="AF47434A 12 2450&#10;BL1221A 5&#10;573702 3 2450"></textarea>
     <div style="display:flex;gap:8px;margin-top:10px">
       <div class="field" style="flex:1;margin:0"><label>الشهر</label><input class="fi" type="month" id="mbMonth" onchange="mbMonthChg()"></div>
@@ -1366,7 +1367,7 @@ function mbParse(){
   const rows=[];
   lines.forEach(function(raw){
     const line=raw.trim();if(!line)return;
-    const toks=line.split(/[\s\t,،;|×xX*=]+/).filter(Boolean);
+    const toks=line.split(/[\s\t,،;|×*=]+/).filter(Boolean);
     const nums=[];
     while(toks.length>1&&/^\d+(\.\d+)?$/.test(toks[toks.length-1])&&nums.length<2){nums.unshift(parseFloat(toks.pop()))}
     let qty=0,price=0;
@@ -1377,6 +1378,36 @@ function mbParse(){
   });
   rows.forEach(function(r){if(r.p&&!r.price)r.price=mbLastPrice(r.p.code)});
   return rows;
+}
+function mbFromFile(inp){
+  const f=inp.files&&inp.files[0];if(!f)return;
+  toast('⏳ بقرا الملف...');
+  loadXlsx(function(){
+    const rd=new FileReader();
+    rd.onload=function(e){
+      try{
+        const wb=XLSX.read(e.target.result,{type:'array'});
+        const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:''});
+        let ci=0,cq=1,cp=2,start=0;
+        const h=(rows[0]||[]).map(function(x){return mbNorm(x).toString().toLowerCase()});
+        const fi=function(re){return h.findIndex(function(x){return re.test(x)})};
+        const a=fi(/model|code|item|موديل|كود|ايتم|الصنف|صنف|وصف|desc/),b=fi(/qty|quant|كمي|عدد|قطع/),c=fi(/price|سعر|unit/);
+        if(a>=0||b>=0||c>=0){start=1;if(a>=0)ci=a;if(b>=0)cq=b;if(c>=0)cp=c}
+        const out=[];
+        for(let i=start;i<rows.length;i++){
+          const r=rows[i];const m=String(r[ci]===undefined?'':r[ci]).trim();
+          const q=parseFloat(mbNorm(r[cq]));if(!m||!(q>0))continue;
+          const p=parseFloat(mbNorm(r[cp]));
+          out.push(m+' '+Math.round(q)+(p>0?' '+p:''));
+        }
+        document.getElementById('mbText').value=out.join('\n');
+        mbPreview();
+        toast('✅ اتقرا '+out.length+' سطر من الملف');
+      }catch(err){toast('⚠️ مقدرتش أقرا الملف')}
+      inp.value='';
+    };
+    rd.readAsArrayBuffer(f);
+  });
 }
 function mbPreview(){
   mbRows=mbParse();mbDraw();
