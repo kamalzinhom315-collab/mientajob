@@ -304,7 +304,6 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
     </div>
     <button class="btn btn-p" style="width:auto;padding:10px 16px;font-size:13px" onclick="openSaleModal()">+ تسجيل بيع</button>
   </div>
-  <button class="btn btn-s" style="margin-bottom:10px;font-size:13px" onclick="openMB()">📅 إدخال مبيعات الشهر كلها (توزيع تلقائي على البائعين)</button>
   <div class="df">
     <button class="dfb on" onclick="setDF('all',this)">الكل</button>
     <button class="dfb" onclick="setDF('today',this)">اليوم</button>
@@ -401,6 +400,12 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
 <div class="pg" id="page-export">
   <div style="font-size:18px;font-weight:900;margin-bottom:4px">📤 التصدير والنسخ الاحتياطي</div>
   <div style="font-size:13px;color:var(--txt2);margin-bottom:16px">صدّر بياناتك أو احتفظ بنسخة احتياطية</div>
+
+  <div style="background:var(--s);border:1px solid var(--acc-b);border-radius:var(--r);padding:16px;margin-bottom:10px">
+    <div style="font-size:15px;font-weight:900;margin-bottom:4px">📅 إدخال مبيعات الشهر كلها</div>
+    <div style="font-size:12px;color:var(--txt2);margin-bottom:10px">الزق المبيعات أو ارفع Excel، وتتوزع تلقائي على البائعين</div>
+    <button class="btn btn-p" onclick="openMB()">📅 فتح إدخال الشهر</button>
+  </div>
 
   <div style="background:var(--s);border:1px solid var(--b);border-radius:var(--r);padding:16px;margin-bottom:10px">
     <div style="font-size:15px;font-weight:900;margin-bottom:4px">📜 سجل التغييرات</div>
