@@ -304,6 +304,7 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
     </div>
     <button class="btn btn-p" style="width:auto;padding:10px 16px;font-size:13px" onclick="openSaleModal()">+ تسجيل بيع</button>
   </div>
+  <button class="btn btn-s" style="margin-bottom:10px;font-size:13px" onclick="openMB()">📅 إدخال مبيعات الشهر كلها (توزيع تلقائي على البائعين)</button>
   <div class="df">
     <button class="dfb on" onclick="setDF('all',this)">الكل</button>
     <button class="dfb" onclick="setDF('today',this)">اليوم</button>
@@ -571,6 +572,25 @@ select.fi{cursor:pointer}textarea.fi{resize:none;height:70px}
 </div>
 
 <!-- RETURNS DELIVER MODAL -->
+<div class="ov" id="mbModal" onclick="closeOv('mbModal',event)">
+  <div class="mc" style="max-height:92vh;overflow:auto">
+    <div class="mhandle"></div>
+    <div style="font-size:16px;font-weight:900;margin-bottom:4px">📅 إدخال مبيعات شهر كامل</div>
+    <div style="font-size:12px;color:var(--txt2);margin-bottom:10px;line-height:1.6">الزق كل سطر: <b>الموديل أو الكود + الكمية + السعر</b> (السعر اختياري). مثال:<br><span style="direction:ltr;display:inline-block;color:var(--accx);font-weight:700">AF47434A 12 2450</span></div>
+    <textarea class="fi" id="mbText" rows="7" style="direction:ltr;text-align:left;font-size:13px" placeholder="AF47434A 12 2450&#10;BL1221A 5&#10;573702 3 2450"></textarea>
+    <div style="display:flex;gap:8px;margin-top:10px">
+      <div class="field" style="flex:1;margin:0"><label>الشهر</label><input class="fi" type="month" id="mbMonth" onchange="mbMonthChg()"></div>
+      <div class="field" style="flex:1;margin:0"><label>تاريخ التسجيل</label><input class="fi" type="date" id="mbDate"></div>
+    </div>
+    <div class="field" style="margin-top:10px"><label>التوزيع</label><select class="fi" id="mbSplit"></select></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0 10px"><input type="checkbox" id="mbStock" checked> يخصم من المخزون</label>
+    <button class="btn btn-s" style="margin-bottom:10px" onclick="mbPreview()">👁️ معاينة</button>
+    <div id="mbPrev"></div>
+    <div id="mbUndoBox" style="margin-top:8px"></div>
+    <div class="btn-row" style="margin-top:10px"><button class="btn btn-s" onclick="closeOv('mbModal')">إغلاق</button><button class="btn btn-p" id="mbSaveBtn" onclick="mbSave()">✓ سجّل الشهر</button></div>
+  </div>
+</div>
+
 <div class="ov" id="retDelModal" onclick="closeOv('retDelModal',event)">
   <div class="mc">
     <div class="mhandle"></div>
@@ -1285,6 +1305,139 @@ function confirmQS(){
   toast('✅ تم بيع '+qty+' قطعة'+(total>0?' — '+total.toLocaleString('ar-EG')+' ج':''));
 }
 
+// ===== MONTHLY BULK ENTRY =====
+let mbRows=[];
+function mbLastDay(ym){const p=ym.split('-');return ymd(new Date(+p[0],+p[1],0))}
+function mbMonthChg(){const v=document.getElementById('mbMonth').value;if(v)document.getElementById('mbDate').value=mbLastDay(v)}
+function openMB(){
+  const now=new Date();const d=now.getDate()<=10?new Date(now.getFullYear(),now.getMonth()-1,1):now;
+  const ym=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  document.getElementById('mbMonth').value=ym;
+  document.getElementById('mbDate').value=mbLastDay(ym);
+  const sl=getSellers();
+  document.getElementById('mbSplit').innerHTML='<option value="even">بالتساوي على '+sl.length+' بائعين ('+sl.map(function(x){return x.name}).join('، ')+')</option>'+sl.map(function(x){return '<option value="'+x.id+'">كله على '+x.name+'</option>'}).join('');
+  document.getElementById('mbPrev').innerHTML='';mbRows=[];
+  mbUndoBox();
+  document.getElementById('mbModal').classList.add('on');
+}
+function mbLastBatch(){
+  const b={};getSales().forEach(function(s){if(s.mb){(b[s.mb]=b[s.mb]||[]).push(s)}});
+  const ks=Object.keys(b).sort();if(!ks.length)return null;
+  const k=ks[ks.length-1];return {id:k,list:b[k]};
+}
+function mbUndoBox(){
+  const lb=mbLastBatch();const el=document.getElementById('mbUndoBox');
+  if(!lb){el.innerHTML='';return}
+  const q=lb.list.reduce(function(a,x){return a+x.qty},0);
+  el.innerHTML='<button class="btn btn-s" style="font-size:12px" onclick="mbUndo()">↩️ تراجع عن آخر إدخال شهري ('+lb.list[0].date.slice(0,7)+' — '+q+' قطعة)</button>';
+}
+function mbUndo(){
+  const lb=mbLastBatch();if(!lb)return;
+  const ids={};lb.list.forEach(function(x){ids[x.id]=1});
+  lb.list.forEach(function(x){if(!x.noStock){const p=products.find(function(y){return y.code===x.code});if(p)p.qty+=(x.ded!==undefined?x.ded:x.qty)}});
+  saveQty();
+  setSales(getSales().filter(function(x){return !ids[x.id]}));
+  logEv('↩️ تراجع إدخال شهري',lb.list.length+' سجل');
+  renderProds();renderSales();mbUndoBox();
+  if(document.getElementById('page-stats').classList.contains('on'))renderStats();
+  toast('↩️ اتلغى آخر إدخال شهري ورجع المخزون');
+}
+function mbNorm(t){return String(t).replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/[۰-۹]/g,function(d){return '۰۱۲۳۴۵۶۷۸۹'.indexOf(d)})}
+function mbLastPrice(code){
+  const ss=getSales().filter(function(x){return x.code===code&&x.qty>0&&x.price>0}).sort(function(a,b){return a.date<b.date?1:-1});
+  return ss.length?ss[0].price:0;
+}
+function mbFind(q){
+  const U=q.toUpperCase().replace(/\s+/g,'');
+  if(!U)return [];
+  const asNum=/^\d+$/.test(U)?parseInt(U,10):null;
+  if(asNum!==null){const e=products.filter(function(p){return p.code===asNum});if(e.length)return e}
+  const ob=Object.keys(OBOUR_MAP).find(function(k){return k.toUpperCase()===U});
+  if(ob){const e=products.filter(function(p){return p.code===OBOUR_MAP[ob]});if(e.length)return e}
+  const hits=products.filter(function(p){return p.desc.toUpperCase().replace(/\s+/g,'').indexOf(U)>=0});
+  if(hits.length>1){
+    const w=hits.filter(function(p){return p.desc.toUpperCase().split(/\s+/).indexOf(q.toUpperCase().trim())>=0});
+    if(w.length)return w;
+  }
+  return hits;
+}
+function mbParse(){
+  const lines=mbNorm(document.getElementById('mbText').value).split('\n');
+  const rows=[];
+  lines.forEach(function(raw){
+    const line=raw.trim();if(!line)return;
+    const toks=line.split(/[\s\t,،;|×xX*=]+/).filter(Boolean);
+    const nums=[];
+    while(toks.length>1&&/^\d+(\.\d+)?$/.test(toks[toks.length-1])&&nums.length<2){nums.unshift(parseFloat(toks.pop()))}
+    let qty=0,price=0;
+    if(nums.length===1)qty=nums[0];else if(nums.length===2){qty=nums[0];price=nums[1]}
+    const q=toks.join(' ');
+    const cands=mbFind(q);
+    rows.push({line:line,q:q,qty:Math.round(qty),price:price,cands:cands,p:cands.length===1?cands[0]:null});
+  });
+  rows.forEach(function(r){if(r.p&&!r.price)r.price=mbLastPrice(r.p.code)});
+  return rows;
+}
+function mbPreview(){
+  mbRows=mbParse();mbDraw();
+}
+function mbDraw(){
+  const el=document.getElementById('mbPrev');
+  if(!mbRows.length){el.innerHTML='<div style="color:var(--org);font-size:13px">مفيش سطور.</div>';return}
+  let h='',ok=0,bad=0,pcs=0,rev=0;
+  mbRows.forEach(function(r,i){
+    const good=r.p&&r.qty>0;
+    if(good){ok++;pcs+=r.qty;rev+=r.qty*r.price}else bad++;
+    let nm;
+    if(r.p)nm='<b>'+r.p.desc+'</b>'+(document.getElementById('mbStock').checked&&r.qty>r.p.qty?' <span style="color:#e67e22">(المخزون '+r.p.qty+' بس — هيتخصم لحد صفر)</span>':'');
+    else if(r.cands.length>1)nm='<select class="fi" style="font-size:12px;padding:6px" onchange="mbPick('+i+',this.value)"><option value="">⚠️ اختار الموديل ('+r.cands.length+' نتيجة)</option>'+r.cands.map(function(p){return '<option value="'+p.code+'">'+p.desc+'</option>'}).join('')+'</select>';
+    else nm='<span style="color:var(--red,#c0392b);font-weight:700">❌ مش لاقي "'+r.q+'"</span>';
+    h+='<div style="border:1px solid var(--b);border-radius:10px;padding:8px;margin-bottom:6px;background:'+(good?'var(--s)':'#fdecea')+'"><div style="font-size:12px;margin-bottom:6px">'+nm+'</div><div style="display:flex;gap:6px;align-items:center;font-size:12px"><span>كمية</span><input class="fi" type="number" min="0" value="'+r.qty+'" style="width:70px;padding:6px" oninput="mbEdit('+i+',\'qty\',this.value)"><span>سعر</span><input class="fi" type="number" min="0" value="'+(r.price||'')+'" placeholder="؟" style="width:90px;padding:6px;'+(r.p&&!r.price?'border-color:#e67e22':'')+'" oninput="mbEdit('+i+',\'price\',this.value)"></div></div>';
+  });
+  h='<div style="font-size:13px;font-weight:900;margin-bottom:8px">'+ok+' سطر سليم · '+pcs+' قطعة · '+Math.round(rev).toLocaleString('ar-EG')+' ج'+(bad?' · <span style="color:#c0392b">'+bad+' محتاج تصليح (هيتخطى)</span>':'')+'</div>'+h;
+  const nop=mbRows.filter(function(r){return r.p&&r.qty>0&&!r.price}).length;
+  if(nop)h+='<div style="font-size:12px;color:#e67e22;margin-top:4px">⚠️ '+nop+' سطر من غير سعر — هيتسجلوا بسعر 0 لو سبتهم.</div>';
+  el.innerHTML=h;
+}
+function mbPick(i,code){const p=products.find(function(x){return String(x.code)===code});if(!p)return;mbRows[i].p=p;mbRows[i].cands=[p];if(!mbRows[i].price)mbRows[i].price=mbLastPrice(p.code);mbDraw()}
+function mbEdit(i,k,v){mbRows[i][k]=k==='qty'?Math.round(parseFloat(v)||0):(parseFloat(v)||0)}
+function mbSave(){
+  if(!mbRows.length)mbRows=mbParse();
+  const rows=mbRows.filter(function(r){return r.p&&r.qty>0});
+  if(!rows.length){mbDraw();toast('⚠️ مفيش سطور سليمة للتسجيل');return}
+  const date=document.getElementById('mbDate').value||mbLastDay(document.getElementById('mbMonth').value);
+  const mode=document.getElementById('mbSplit').value;
+  const deduct=document.getElementById('mbStock').checked;
+  const sl=getSellers();const names=getSellerNames();
+  const run={};sl.forEach(function(x){run[x.id]=0});
+  const batch=String(Date.now());
+  const sales=getSales();let id=Date.now(),pcs=0,rev=0;
+  rows.forEach(function(r){
+    const parts={};
+    if(mode==='even'){
+      const k=sl.length,base=Math.floor(r.qty/k);let rem=r.qty-base*k;
+      sl.forEach(function(x){parts[x.id]=base});
+      const order=sl.slice().sort(function(a,b){return run[a.id]-run[b.id]});
+      for(let j=0;j<rem;j++)parts[order[j].id]++;
+    }else parts[mode]=r.qty;
+    let left=deduct?Math.min(r.qty,r.p.qty):0;
+    sl.forEach(function(x){
+      const q=parts[x.id]||0;if(!q)return;
+      run[x.id]+=q;const dd=Math.min(q,left);left-=dd;
+      sales.push({id:id++,inv:getNextInvoiceNum(),code:r.p.code,desc:r.p.desc,qty:q,price:r.price,total:q*r.price,date:date,note:'إدخال شهري',cat:r.p.cat,icon:r.p.icon,seller:x.id,sellerName:names[x.id],mb:batch,ded:dd,noStock:!deduct});
+    });
+    if(deduct)r.p.qty=Math.max(0,r.p.qty-r.qty);
+    pcs+=r.qty;rev+=r.qty*r.price;
+  });
+  if(deduct)saveQty();
+  setSales(sales);
+  logEv('📅 إدخال شهري',date.slice(0,7)+': '+pcs+' قطعة / '+Math.round(rev)+' ج');
+  document.getElementById('mbText').value='';mbRows=[];document.getElementById('mbPrev').innerHTML='';
+  closeOv('mbModal');renderProds();renderSales();
+  if(document.getElementById('page-stats').classList.contains('on'))renderStats();
+  toast('✅ اتسجل '+pcs+' قطعة على '+(mode==='even'?sl.length+' بائعين':names[mode]));
+}
+
 // FILL SELECTS
 function fillSelects(){
   const opts='<option value="">— اختار المنتج —</option>'+products.map(p=>`<option value="${p.code}">${p.desc.length>45?p.desc.slice(0,45)+'...':p.desc} — ${p.qty} قطعة</option>`).join('');
@@ -1447,7 +1600,7 @@ function saveSale(){
 function deleteSale(id){
   const sales=getSales();const s=sales.find(x=>x.id===parseInt(id));if(!s)return;
   logEv('🗑️ حذف بيع',s.qty+' × '+s.desc+' ('+(s.sellerName||'')+' - '+s.date+')');
-  const p=s.noStock?null:products.find(x=>x.code===s.code);if(p){p.qty+=s.qty;saveQty()}
+  const p=s.noStock?null:products.find(x=>x.code===s.code);if(p){p.qty+=(s.ded!==undefined?s.ded:s.qty);saveQty()}
   setSales(sales.filter(x=>x.id!==parseInt(id)));renderProds();renderSales();
   if(document.getElementById('page-stats').classList.contains('on'))renderStats();
   toast(s.noStock?'🗑️ تم الحذف':`🗑️ تم الحذف ورجعت ${s.qty} قطعة للمخزون`);
